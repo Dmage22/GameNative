@@ -103,11 +103,13 @@
             <intent-filter>
                 <action android:name="app.gamenative.LAUNCH_GAME" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.CAR_LAUNCHER" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <category android:name="android.intent.category.CAR_LAUNCHER" />
                 <data android:scheme="gamenative" android:host="run" />
             </intent-filter>
 
@@ -196,6 +198,10 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <!-- Car screen (Android Auto, Android 15+): surface the app as a car-screen game.
+                     Requires AA developer mode + unknown sources; AA enforces parked-only.
+                     Pattern from DroidDeck PR #952 (@zekena2). -->
+                <category android:name="android.intent.category.CAR_LAUNCHER" />
             </intent-filter>
         </activity-alias>
         <activity-alias
@@ -208,6 +214,10 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <!-- Car screen (Android Auto, Android 15+): surface the app as a car-screen game.
+                     Requires AA developer mode + unknown sources; AA enforces parked-only.
+                     Pattern from DroidDeck PR #952 (@zekena2). -->
+                <category android:name="android.intent.category.CAR_LAUNCHER" />
             </intent-filter>
         </activity-alias>
         <service
