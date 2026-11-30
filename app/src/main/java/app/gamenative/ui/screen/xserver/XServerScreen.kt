@@ -1,5 +1,7 @@
 package app.gamenative.ui.screen.xserver
 
+import app.gamenative.service.store.StoreGames
+import app.gamenative.service.store.StoreLaunch
 import android.app.Activity
 import android.content.Context
 import android.database.ContentObserver
@@ -27,6 +29,7 @@ import android.hardware.input.InputManager
 import android.view.InputDevice
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import app.gamenative.audio.GameNativeAudio
 import app.gamenative.BuildConfig
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -78,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.gamenative.R
+import app.gamenative.runtime.requireWineRuntime
 import app.gamenative.optimize.OptimizeCards
 import app.gamenative.optimize.OptimizeController
 import app.gamenative.shadercache.FossilizeManager
@@ -138,11 +142,13 @@ import app.gamenative.ui.component.PerformanceQuickMenuState
 import app.gamenative.ui.component.QuickMenu
 import app.gamenative.ui.component.QuickMenuAction
 import app.gamenative.ui.component.SteamInviteState
+import app.gamenative.ui.component.dialog.MessageDialog
 import app.gamenative.ui.component.dialog.ScConfigManagerDialog
 import app.gamenative.ui.component.dialog.ScOverlayEditorDialog
 import app.gamenative.ui.component.dialog.ScOverlayTarget
 import app.gamenative.ui.component.dialog.SteamControllerBindingEditorDialog
 import app.gamenative.ui.component.parseBooleanExtra
+import app.gamenative.utils.BootProgress
 import app.gamenative.ui.component.parsePositiveFpsLimit
 import app.gamenative.ui.data.PerformanceHudConfig
 import app.gamenative.ui.data.XServerState
@@ -161,6 +167,7 @@ import app.gamenative.utils.DebugRunParamsHolder
 import app.gamenative.utils.ExecutableSelectionUtils
 import app.gamenative.utils.FexCodeCaches
 import app.gamenative.utils.FexCodeMaps
+import app.gamenative.utils.FexCodePages
 import app.gamenative.utils.LsfgQuickMenuHelper
 import app.gamenative.utils.LsfgVkManager
 import app.gamenative.utils.ManifestComponentHelper
@@ -509,6 +516,7 @@ private val REAL_STEAM_PROCESSES = setOf(
 private var realSteamGameExecutable = ""
 private var realSteamRockstarDirectory: File? = null
 private var realSteamUbisoftDirectory: File? = null
+private var storeLaunchEnvironment: Map<String, String> = emptyMap()
 
 /** The launch entry's working directory for the stub, when that entry is the exe being launched. */
 private fun ubisoftWorkDir(launchInfo: LaunchInfo?, exePath: String, gameRootWindows: String): String? {
@@ -697,6 +705,7 @@ fun XServerScreen(
     // Snapshot of element positions before entering edit mode (for cancel behavior)
     var showPlayingBlockedDialog by rememberSaveable { mutableStateOf(false) }
     var playingBlockedRemoteName by rememberSaveable { mutableStateOf<String?>(null) }
+    var steamHostFailure by remember { mutableStateOf<String?>(null) }
     fun shouldShowMouseCursor(): Boolean {
         return !container.isDisableMouseInput &&
             (!container.isTouchscreenMode || ui.currentGestureConfig.showCursorInTouchscreenMode)
@@ -817,9 +826,7 @@ fun XServerScreen(
             ShmFramePacer.setFrameRateLimit(limit)
         } else {
             // Gamescope owns the present path, so the cap goes to it instead of the X11 engines above.
-            // With frame generation active the presenter owns pacing, exactly as the layer does on X11:
-            // the cap is disarmed and the output rate becomes limit x multiplier.
-            GamescopeCommandQueue.setFpsLimit(if (isLsfgAvailable && lsfgMultiplier >= 2) 0 else limit)
+            GamescopeCommandQueue.setFpsLimit(limit)
             // The mode is the display's rate: the cap and the multiplier never move it.
             applyPanelRefresh()
         }
@@ -1897,7 +1904,10 @@ fun XServerScreen(
     val onGuestProgramTerminated: (AndroidEvent.GuestProgramTerminated) -> Unit = {
         Timber.i("onGuestProgramTerminated")
         SteamHostStatusWatch.stop()
-        exit(ui.xServerView!!.getxServer().winHandler, ui.frameRating, currentAppInfo, container, appId, onExit, navigateBack, "guest_terminated")
+        // steamhost quits right after reporting a failure; the session ends when its dialog is closed.
+        if (steamHostFailure == null) {
+            exit(ui.xServerView!!.getxServer().winHandler, ui.frameRating, currentAppInfo, container, appId, onExit, navigateBack, "guest_terminated")
+        }
     }
     val onForceCloseApp: (SteamEvent.ForceCloseApp) -> Unit = {
         Timber.i("onForceCloseApp")
@@ -1912,6 +1922,10 @@ fun XServerScreen(
             showPlayingBlockedDialog = true
         }
     }
+    val onSteamHostFailed: (AndroidEvent.SteamHostFailed) -> Unit = { event ->
+        Timber.i("onSteamHostFailed")
+        steamHostFailure = event.message
+    }
     val debugCallback = Callback<String> { outputLine ->
         Timber.i(outputLine ?: "")
     }
@@ -1923,6 +1937,7 @@ fun XServerScreen(
         PluviaApp.events.on<AndroidEvent.GuestProgramTerminated, Unit>(onGuestProgramTerminated)
         PluviaApp.events.on<SteamEvent.ForceCloseApp, Unit>(onForceCloseApp)
         PluviaApp.events.on<SteamEvent.PlayingBlocked, Unit>(onPlayingBlocked)
+        PluviaApp.events.on<AndroidEvent.SteamHostFailed, Unit>(onSteamHostFailed)
         ProcessHelper.addDebugCallback(debugCallback)
 
         onDispose {
@@ -1932,6 +1947,7 @@ fun XServerScreen(
             PluviaApp.events.off<AndroidEvent.GuestProgramTerminated, Unit>(onGuestProgramTerminated)
             PluviaApp.events.off<SteamEvent.ForceCloseApp, Unit>(onForceCloseApp)
             PluviaApp.events.off<SteamEvent.PlayingBlocked, Unit>(onPlayingBlocked)
+            PluviaApp.events.off<AndroidEvent.SteamHostFailed, Unit>(onSteamHostFailed)
             ProcessHelper.removeDebugCallback(debugCallback)
         }
     }
@@ -2462,6 +2478,9 @@ fun XServerScreen(
 
                     setupExecutor.submit {
                         try {
+                            // guards activateContainer + the wine prefix work below; see requireWineRuntime.
+                            requireWineRuntime(container, bootToContainer)
+                            BootProgress.start(context)
                             val containerManager = ContainerManager(context)
                             // Configure WinHandler with container's input API settings
                             val handler = getxServer().winHandler
@@ -2541,6 +2560,7 @@ fun XServerScreen(
                             RedistInstallerExtractor.clearCache()
                             RedistComponents.applyForLaunch(container, appId)
 
+                            BootProgress.phase(BootProgress.Phase.WINE_FILES)
                             runBlocking {
                                 setupWineSystemFiles(
                                     context,
@@ -2567,9 +2587,15 @@ fun XServerScreen(
                                     }
                                 }
                             }
+                            if (xServerState.value.audioDriver == Container.AUDIO_DRIVER_GNAUDIO) {
+                                GameNativeAudio.install(context, container, xServerState.value.wineInfo)
+                            } else {
+                                GameNativeAudio.uninstall(context)
+                            }
                             extractArm64ecInputDLLs(context, container) // REQUIRED: Uses updated xinput1_3 main.c from x86_64 build, prevents crashes with 3+ players, avoids need for input shim dlls.
                             extractx86_64InputDlls(context, container)
 
+                            BootProgress.phase(BootProgress.Phase.GRAPHICS)
                             runBlocking {
                                 extractGraphicsDriverFiles(
                                     context,
@@ -2580,6 +2606,7 @@ fun XServerScreen(
                                     envVars,
                                     firstTimeBoot,
                                     vkbasaltConfig,
+                                    sessionDisplay,
                                 )
                             }
 
@@ -3091,10 +3118,10 @@ fun XServerScreen(
                 // The game's window maps on gamescope's Xwayland, never on this X server, so the
                 // daemon's published frames are what says the game is showing content (see
                 // GameNativeDrm.GAME_CONTENT_FRAMES); record it as the game's window for game_exited.
+                // Every frame the counter holds is the game's, so all of them are attributed to it.
                 val exeName = runCatching { Paths.get(container.executablePath).fileName?.toString() }.getOrNull().orEmpty()
                 GameNativeDrm.gameContentListener = {
-                    val rating = ui.frameRating
-                    runCatching { windowActivity.onGamescopeContent(exeName, rating?.totalFrames ?: 0L, rating?.activeMs ?: 0L) }
+                    runCatching { windowActivity.onGamescopeContent(exeName, 0L, 0L) }
                 }
             }
 
@@ -3443,6 +3470,21 @@ fun XServerScreen(
                     Text(text = stringResource(R.string.cancel))
                 }
             },
+        )
+    }
+
+    steamHostFailure?.let { message ->
+        val closeSession = {
+            steamHostFailure = null
+            exit(ui.xServerView?.getxServer()?.winHandler, ui.frameRating, currentAppInfo, container, appId, onExit, navigateBack, "steamhost_failed")
+        }
+        MessageDialog(
+            visible = true,
+            onDismissRequest = closeSession,
+            onDismissClick = closeSession,
+            dismissBtnText = stringResource(R.string.ok),
+            title = stringResource(R.string.library_source_steam),
+            message = message,
         )
     }
 
@@ -4257,6 +4299,64 @@ private fun assignTaskAffinity(
     }
 }
 
+/**
+ * Start the window-activation helper for a gamescope session.
+ *
+ * Under `explorer /desktop=shell` the guest's window is an override-redirect
+ * child of the desktop, which wine never activates: the title comes up with no
+ * foreground window, so injected input has nowhere to land and buttons do
+ * nothing until something clicks the window. Only a Win32 call can fix that --
+ * measured, X focus and the EWMH/ICCCM activation messages are all accepted and
+ * leave wine's foreground at <none>.
+ *
+ * The helper is `bin/gn-activate.exe` from the gamescope payload: it sets the
+ * foreground window, then watches for later ones. The app launches it because
+ * the app is what starts a session.
+ *
+ * The helper is a second wine process with the plain shell environment, so it
+ * must never be the one that boots the prefix: wineserver and the services it
+ * starts would inherit that environment instead of the game's, and the game
+ * would run without the controller shim. It is therefore started after each
+ * guest launch, and only once the guest's own wineserver is up.
+ */
+private fun armGamescopeWindowHelper(
+    context: Context,
+    launcher: GuestProgramLauncherComponent,
+    delay: Long = 8_000L, /** Delay between the guest's wineserver coming up and the helper. */
+    serverTimeout: Long = 120_000L, /** How long to wait for the guest's wineserver. */
+) {
+    val bionic = launcher as? BionicProgramLauncherComponent ?: return
+    val exe = File(GamescopePayload.directory(context.filesDir), "bin/gn-activate.exe")
+    if (!exe.isFile) {
+        Timber.w("gn-activate.exe missing from the gamescope payload")
+        return
+    }
+    val winePath = "Z:" + exe.absolutePath.replace('/', '\\')
+    val launches = AtomicInteger()
+    bionic.setOnGuestStarted {
+        val launch = launches.incrementAndGet()
+        Thread {
+            runCatching {
+                val deadline = SystemClock.elapsedRealtime() + serverTimeout
+                while (!ProcessHelper.isWineServerRunning()) {
+                    if (launch != launches.get()) return@Thread
+                    if (SystemClock.elapsedRealtime() > deadline) {
+                        Timber.w("gn-activate not started: the guest's wineserver did not come up")
+                        return@Thread
+                    }
+                    Thread.sleep(250)
+                }
+                Thread.sleep(delay)
+                if (launch != launches.get() || !ProcessHelper.isWineServerRunning()) return@Thread
+                bionic.execShellCommand("wine $winePath --watch")
+            }.onFailure { Timber.w(it, "gn-activate spawn failed") }
+        }.apply {
+            name = "gn-activate"
+            isDaemon = true
+        }.start()
+    }
+}
+
 private fun shiftXEnvironmentToContext(
     context: Context,
     xEnvironment: XEnvironment,
@@ -4335,18 +4435,19 @@ private fun runSteamHostCegPass(
     progressFile.delete()
     val batch = File(imageFs.wineprefix, "drive_c/steamhost_ceg.bat")
     batch.writeText("@\"C:\\Program Files (x86)\\Steam\\steam.exe\"\r\n")
-    PluviaApp.events.emit(AndroidEvent.SetBootingSplashText("Preparing game executable..."))
+    // Headless Steam never enters DRM through Steamless, so the CEG pass is this boot's DRM step.
+    BootProgress.phase(
+        BootProgress.Phase.DRM,
+        BootProgress.text(R.string.boot_progress_steam_signing_in),
+        legacy = "Preparing game executable...",
+    )
     launcher.envVars.put("STEAMHOST_CEG_ONLY", "1")
     val passStartedAt = System.currentTimeMillis()
     val pollProgress = AtomicBoolean(true)
     thread(name = "steamhost-ceg-progress") {
         var lastText = ""
         while (pollProgress.get()) {
-            val text = cegSplashText(progressFile, passStartedAt)
-            if (text != lastText) {
-                lastText = text
-                PluviaApp.events.emit(AndroidEvent.SetBootingSplashText(text))
-            }
+            lastText = reportCegProgress(progressFile, passStartedAt, lastText)
             Thread.sleep(500)
         }
     }
@@ -4375,11 +4476,19 @@ private fun runSteamHostCegPass(
     }
 }
 
-private fun cegSplashText(progressFile: File, startedAt: Long): String {
+/**
+ * Puts the steamhost CEG progress file on the splash through [BootProgress]. The legacy text is
+ * what this pass showed before detailed progress existed; the detailed one drops the elapsed
+ * seconds because BootProgress shows its own timer. Nothing is reported while the legacy text
+ * equals [lastText], and the legacy text is returned for the next poll to compare against.
+ */
+private fun reportCegProgress(progressFile: File, startedAt: Long, lastText: String): String {
     val elapsed = (System.currentTimeMillis() - startedAt) / 1000
     val fields = runCatching { progressFile.readText().trim().split(' ') }.getOrNull()
     if (fields == null || fields.size < 6) {
-        return "Preparing game executable... signing in to Steam (${elapsed}s)"
+        val legacy = "Preparing game executable... signing in to Steam (${elapsed}s)"
+        if (legacy != lastText) BootProgress.detail(BootProgress.text(R.string.boot_progress_steam_signing_in), legacy = legacy)
+        return legacy
     }
     val jobsDone = fields[1].toIntOrNull() ?: 0
     val jobs = fields[2].toIntOrNull() ?: 0
@@ -4391,7 +4500,21 @@ private fun cegSplashText(progressFile: File, startedAt: Long): String {
         "waiting for Steam's DRM service"
     }
     val files = if (jobs > 1) ", file ${(jobsDone + 1).coerceAtMost(jobs)} of $jobs" else ""
-    return "Preparing game executable... $progress$files (${elapsed}s)"
+    val legacy = "Preparing game executable... $progress$files (${elapsed}s)"
+    if (legacy == lastText) return legacy
+    val steamDetail = if (total > 0) {
+        BootProgress.text(R.string.boot_progress_steam_downloading, bytes / 1_000_000.0, total / 1_000_000.0)
+    } else {
+        BootProgress.text(R.string.boot_progress_steam_waiting)
+    }
+    val fileDetail = if (jobs > 1) BootProgress.text(R.string.boot_progress_steam_file, (jobsDone + 1).coerceAtMost(jobs), jobs) else null
+    val detail = steamDetail?.let { listOfNotNull(it, fileDetail).joinToString(", ") }
+    if (total > 0) {
+        BootProgress.update(bytes.toFloat() / total, detail, legacy = legacy)
+    } else {
+        BootProgress.detail(detail, legacy = legacy)
+    }
+    return legacy
 }
 
 private fun setupXEnvironment(
@@ -4414,6 +4537,7 @@ private fun setupXEnvironment(
     immersiveHooks: app.gamenative.ui.screen.xr.ImmersiveSessionHooks? = null,
     launchCancel: AtomicBoolean,
 ): XEnvironment {
+    BootProgress.phase(BootProgress.Phase.ENVIRONMENT)
     val session = guestSession.incrementAndGet()
     val isX11Display = sessionDisplay == SessionDisplay.X11
     ProcessHelper.hardKillStaleWineProcesses()
@@ -4598,9 +4722,19 @@ private fun setupXEnvironment(
 
         envVars.putAll(container.envVars)
         if (container.isLoadMods && !bootToContainer && !testGraphics) ModDllOverrides.apply(container, envVars)
+        StoreLaunch.applyEnvironment(envVars, storeLaunchEnvironment)
         immersiveHooks?.windowsVr?.afterContainerEnvironmentMerged(envVars, container)
         envVars.remove("DXVK_FRAME_RATE")
         envVars.remove("VKD3D_FRAME_RATE")
+        // Gamescope takes the present mode from the guest's own request, and the shim alone decides the
+        // image count it advertises (3, floored). Neither variable belongs on that route: a mode would
+        // have the shim declare one the guest never asked for, and a ceiling set here would compete
+        // with what the surface capabilities report. Covers the container default, a best config, the
+        // Environments tab and a game fix.
+        if (!isX11Display) {
+            envVars.remove("MESA_VK_WSI_PRESENT_MODE")
+            envVars.remove("WRAPPER_MAX_IMAGE_COUNT")
+        }
         if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1")
         if (debugRun) {
             DebugRunParamsHolder.get(appId)?.let { DebugRunParams.applyToDebugEnv(envVars, appId, it) }
@@ -4650,12 +4784,12 @@ private fun setupXEnvironment(
                 FossilizeManager.prepareBeforeLaunch(context, container, guestProgramLauncherComponent) { launchCancel.get() }
             }
             if (preInstallCommands.isNotEmpty()) {
-                PluviaApp.events.emit(AndroidEvent.SetBootingSplashText("Installing prerequisites..."))
+                BootProgress.phase(BootProgress.Phase.PREREQS, "1/${preInstallCommands.size}")
             } else if (container.isLaunchHeadlessSteam && gameSource == GameSource.STEAM && !bootToContainer) {
                 PluviaApp.events.emit(AndroidEvent.SetBootingSplashText(context.getString(R.string.steam_starting)))
                 SteamHostStatusWatch.start(context, imageFs, onGameLaunchError)
             } else {
-                PluviaApp.events.emit(AndroidEvent.SetBootingSplashText("Launching game..."))
+                BootProgress.phase(BootProgress.Phase.LAUNCH)
             }
         }
 
@@ -4701,12 +4835,17 @@ private fun setupXEnvironment(
 
     // Microphone support is published through PulseAudio (module-pipe-source), which Wine/Proton's
     // winepulse.drv enumerates as a normal recording device. Opt-in per container.
-    val micEnabled = container.getMicEnabled() && PulseAudioComponent.isMicModuleAvailable(context)
+    val micEnabled = container.getMicEnabled() &&
+        xServerState.value.audioDriver != Container.AUDIO_DRIVER_GNAUDIO &&
+        PulseAudioComponent.isMicModuleAvailable(context)
     if (container.getMicEnabled() && !micEnabled) {
         Timber.w("Microphone enabled for this container but module-pipe-source.so is missing; skipping")
     }
 
-    if (xServerState.value.audioDriver == "alsa") {
+    if (xServerState.value.audioDriver == Container.AUDIO_DRIVER_GNAUDIO) {
+        envVars.put("ALSA_CONFIG_PATH", GameNativeAudio.configPath(context))
+        envVars.put("GNAUDIO_LOW_LATENCY", if (container.gnaudioLowLatency) "1" else "0")
+    } else if (xServerState.value.audioDriver == "alsa") {
         envVars.put("ANDROID_ALSA_SERVER", imageFs.getRootDir().getPath() + UnixSocketConfig.ALSA_SERVER_PATH)
         envVars.put("ANDROID_ASERVER_USE_SHM", "true")
         val options = ALSAClient.Options.fromKeyValueSet(null)
@@ -4800,9 +4939,10 @@ private fun setupXEnvironment(
                 PluviaApp.events.emit(AndroidEvent.SetBootingSplashText(context.getString(R.string.steam_starting)))
                 SteamHostStatusWatch.start(context, ImageFs.find(context), onGameLaunchError)
             } else if (nextRemaining.isEmpty()) {
-                PluviaApp.events.emit(AndroidEvent.SetBootingSplashText("Launching game..."))
+                BootProgress.phase(BootProgress.Phase.LAUNCH)
             } else {
-                PluviaApp.events.emit(AndroidEvent.SetBootingSplashText("Installing prerequisites..."))
+                val step = preInstallCommands.size - nextRemaining.size + 1
+                BootProgress.phase(BootProgress.Phase.PREREQS, "$step/${preInstallCommands.size}")
             }
             chainPreInstallSteps(nextRemaining)
             guestProgramLauncherComponent.start()
@@ -4816,6 +4956,10 @@ private fun setupXEnvironment(
     }
 
     environment.addComponent(guestProgramLauncherComponent)
+
+    if (sessionDisplay == SessionDisplay.GAMESCOPE) {
+        armGamescopeWindowHelper(context, guestProgramLauncherComponent)
+    }
 
     environment.addComponent(WineRequestComponent())
 
@@ -4977,6 +5121,7 @@ private fun getWineStartCommand(
 ): String {
     realSteamRockstarDirectory = null
     realSteamUbisoftDirectory = null
+    storeLaunchEnvironment = emptyMap()
     val tempDir = File(container.getRootDir(), ".wine/drive_c/windows/temp")
     FileUtils.clear(tempDir)
 
@@ -5053,8 +5198,10 @@ private fun getWineStartCommand(
             return "\"explorer.exe\""
         }
 
+        // A Rockstar title starts through the stand-in, which starts the game with these arguments.
+        realSteamRockstarDirectory = File(game.installPath).takeIf { RockstarLaunchSupport.servesEpicCopy(context.filesDir, it) }
         // Use container's configured executable path if available, otherwise auto-detect and persist
-        val exePath = if (container.executablePath.isNotEmpty()) {
+        val exePath = realSteamRockstarDirectory?.let(RockstarHelperDeployment::executable) ?: if (container.executablePath.isNotEmpty()) {
             container.executablePath
         } else {
             val detectedPath = runBlocking {
@@ -5301,6 +5448,18 @@ private fun getWineStartCommand(
         }
 
         return launchCommand
+    } else if (StoreGames.isStore(gameSource)) {
+        val game = StoreGames.game(gameId)?.takeIf { it.isInstalled }
+        val store = game?.let { StoreGames.adapter(it) }
+        if (game == null || store == null) {
+            Timber.tag("XServerScreen").e("Cannot launch $appId: not installed")
+            return "\"explorer.exe\""
+        }
+        if (gameSource == GameSource.UBISOFT) realSteamUbisoftDirectory = File(game.installPath)
+        val launch = store.launchCommand(context, container, game, StoreGames.windowsDir(container, game.installPath))
+        launch.workingDir?.let { guestProgramLauncherComponent.workingDir = it }
+        storeLaunchEnvironment = launch.environment
+        return launch.command
     } else if (isCustomGame) {
         // For Custom Games, we can launch even without appLaunchInfo
         // Use the executable path from container config. If missing, try to auto-detect
@@ -5544,6 +5703,7 @@ private fun exit(
     val sessionProperties = mapOf(
         "game_name" to ContainerUtils.resolveGameName(appId),
         "game_store" to ContainerUtils.extractGameSourceFromContainerId(appId).name,
+        "runtime" to Container.RUNTIME_WINE,
         "session_length" to (frameRating?.sessionLengthSec ?: 0),
         "avg_fps" to (frameRating?.avgFPS ?: 0.0),
         "container_config" to container.containerJson,
@@ -5607,8 +5767,12 @@ private fun exit(
             // Keeps this session's maps for the on-device compile before the upload deletes them; the compile runs on its own.
             runCatching { app.gamenative.utils.FexCodeCaches.afterSession(appContext, container, sessionLauncher) }
                 .onFailure { Timber.w(it, "Code cache compile could not start") }
+            // Read before the map upload deletes the maps it sent.
+            val codePages = runCatching { FexCodePages.collect(appContext, container) }.getOrNull()
             runCatching { FexCodeMaps.uploadAfterSession(appContext, container, appId, sessionLengthSec) }
                 .onFailure { Timber.w(it, "Code map upload failed") }
+            runCatching { FexCodePages.uploadAfterSession(appContext, container, appId, codePages) }
+                .onFailure { Timber.w(it, "Code page upload failed") }
         }
     }
     // A step judged a crash comes off now that Wine is down, not at the next launch.
@@ -5764,7 +5928,9 @@ private fun unpackExecutableFile(
     WineMono.markOwnInstall(container, imageFs)
     if (needsUnpacking || containerVariantChanged){
         try {
-            PluviaApp.events.emit(AndroidEvent.SetBootingSplashText("Installing Mono..."))
+            BootProgress.phase(BootProgress.Phase.MONO)
+            // msiexec reports nothing back, so track the prefix directory it writes into instead.
+            BootProgress.watchOutput(File(imageFs.wineprefix, "drive_c/windows/mono"))
             val monoOutput = WineMono.install(container, imageFs, monoMsi, guestProgramLauncherComponent)
             output.append(monoOutput)
             Timber.i("Result of mono command " + output)
@@ -5793,7 +5959,7 @@ private fun unpackExecutableFile(
 
         try {
             if (!container.isLaunchRealSteam && !container.isLaunchBionicSteam) {
-                PluviaApp.events.emit(AndroidEvent.SetBootingSplashText("Handling DRM..."))
+                BootProgress.phase(BootProgress.Phase.DRM, BootProgress.text(R.string.boot_progress_reading_interfaces))
             }
             // a:/.../GameDir/orig_dll_path.txt  (same dir as the EXE inside A:)
             val origTxtFile  = File("${imageFs.wineprefix}/dosdevices/a:/orig_dll_path.txt")
@@ -5858,11 +6024,13 @@ private fun unpackExecutableFile(
             if (exePaths.isEmpty()) {
                 Timber.w("No executable path set, skipping Steamless")
             } else {
-                PluviaApp.events.emit(AndroidEvent.SetBootingSplashText("Handling DRM..."))
+                BootProgress.phase(BootProgress.Phase.DRM)
                 for ((index, executablePath) in exePaths.withIndex()) {
-                    if (exePaths.size > 1) {
-                        PluviaApp.events.emit(AndroidEvent.SetBootingSplashText("Handling DRM (${index + 1}/${exePaths.size})"))
-                    }
+                    BootProgress.update(
+                        index.toFloat() / exePaths.size,
+                        "${index + 1}/${exePaths.size}: ${extractExecutableBasename(executablePath)}",
+                        legacy = "Handling DRM (${index + 1}/${exePaths.size})".takeIf { exePaths.size > 1 },
+                    )
                     var batchFile: File? = null
                     try {
                         // Normalize path: use forward slashes for Unix format, backslashes for Windows
@@ -6085,6 +6253,7 @@ private suspend fun setupWineSystemFiles(
             // Download or use cached/bundled openal component
             val openalFile = WinComponentDownloader.ensureWinComponentAvailable(context, "openal") { progress ->
                 Timber.d("Downloading openal component: ${(progress * 100).toInt()}%")
+                BootProgress.download(BootProgress.text(R.string.boot_progress_component, "openal"), progress)
             }
 
             if (openalFile == null) {
@@ -6280,6 +6449,7 @@ private suspend fun extractGraphicsDriverComponent(
 ) {
     val componentFile = GraphicsDriverDownloader.ensureGraphicsDriverAvailable(context, componentId) { progress ->
         Timber.d("Downloading graphics driver $componentId: ${(progress * 100).toInt()}%")
+        BootProgress.download(BootProgress.text(R.string.boot_progress_graphics_driver, componentId), progress)
     }
 
     if (componentFile == null) {
@@ -6316,6 +6486,7 @@ private suspend fun extractDXWrapperComponent(
 ) {
     val componentFile = DXWrapperDownloader.ensureDXWrapperAvailable(context, componentId) { progress ->
         Timber.d("Downloading dxwrapper $componentId: ${(progress * 100).toInt()}%")
+        BootProgress.download(BootProgress.text(R.string.boot_progress_dxwrapper, componentId), progress)
     }
 
     if (componentFile == null) {
@@ -6571,6 +6742,7 @@ private suspend fun extractWinComponentFiles(
                             context, identifier
                         ) { progress ->
                             Timber.d("Downloading wincomponent $identifier: ${(progress * 100).toInt()}%")
+                            BootProgress.download(BootProgress.text(R.string.boot_progress_component, identifier), progress)
                         }
 
                         if (componentFile == null) {
@@ -6623,6 +6795,7 @@ private suspend fun extractGraphicsDriverFiles(
     envVars: EnvVars,
     firstTimeBoot: Boolean,
     vkbasaltConfig: String,
+    sessionDisplay: SessionDisplay,
 ) {
     if (container.containerVariant.equals(Container.GLIBC)) {
         // Get the configured driver version or use default
@@ -6738,6 +6911,7 @@ private suspend fun extractGraphicsDriverFiles(
             // Download or get cached core driver
             val driverFile = CoreDriverDownloader.ensureCoreDriverAvailable(context, assetZip) { progress ->
                 Timber.d("Downloading core driver $assetZip: ${(progress * 100).toInt()}%")
+                BootProgress.download(BootProgress.text(R.string.boot_progress_core_driver, assetZip), progress)
             }
 
             // Read manifest name from zip to determine folder name
@@ -6828,7 +7002,7 @@ private suspend fun extractGraphicsDriverFiles(
         ) envVars.put("VK_ICD_FILENAMES", imageFs.getShareDir().path + "/vulkan/icd.d/freedreno_icd.aarch64.json")
         else envVars.put("VK_ICD_FILENAMES", imageFs.getShareDir().path + "/vulkan/icd.d/wrapper_icd.aarch64.json")
         envVars.put("GALLIUM_DRIVER", "zink")
-        envVars.put("LIBGL_KOPPER_DISABLE", "true")
+        if (sessionDisplay == SessionDisplay.X11) envVars.put("LIBGL_KOPPER_DISABLE", "true")
 
         if (currentWrapperVersion.lowercase(Locale.getDefault()).contains("turnip")
             && GPUInformation.isAdreno710_720_732(context)) {
@@ -7147,12 +7321,11 @@ private fun changeWineAudioDriver(audioDriver: String, container: Container, ima
         val rootDir = imageFs.rootDir
         val userRegFile = File(rootDir, ImageFs.WINEPREFIX + "/user.reg")
         WineRegistryEditor(userRegFile).use { registryEditor ->
-            if (audioDriver == "alsa") {
-                registryEditor.setStringValue("Software\\Wine\\Drivers", "Audio", "alsa")
-            } else if (audioDriver == "pulseaudio") {
-                registryEditor.setStringValue("Software\\Wine\\Drivers", "Audio", "pulse")
-            } else if (audioDriver == "disabled") {
-                registryEditor.setStringValue("Software\\Wine\\Drivers", "Audio", "")
+            when (audioDriver) {
+                "alsa", Container.AUDIO_DRIVER_GNAUDIO ->
+                    registryEditor.setStringValue("Software\\Wine\\Drivers", "Audio", "alsa")
+                "pulseaudio" -> registryEditor.setStringValue("Software\\Wine\\Drivers", "Audio", "pulse")
+                "disabled" -> registryEditor.setStringValue("Software\\Wine\\Drivers", "Audio", "")
             }
         }
         container.putExtra("audioDriver", audioDriver)

@@ -1,6 +1,7 @@
 package app.gamenative.optimize
 
 import android.content.Context
+import app.gamenative.powercontrol.PowerCap
 import app.gamenative.ui.screen.support.SupportSuggestionApplier
 import app.gamenative.ui.screen.support.WineRegistryText
 import app.gamenative.utils.ContainerUtils
@@ -28,6 +29,7 @@ object OptimizeReverter {
                         Lever.TYPE_ENGINE_FILE -> revertFile(record)
                         Lever.TYPE_DRIRC -> revertDrirc(record)
                         Lever.TYPE_REGISTRY -> revertRegistry(container, record)
+                        Lever.TYPE_POWER_CAP -> revertPowerCap(container, record)
                         Lever.TYPE_CONTAINER -> {
                             if (context == null) throw IllegalStateException("no context for a container revert")
                             revertContainer(context, container, record)
@@ -74,12 +76,22 @@ object OptimizeReverter {
         }
         val format = ConfigFormats.forName(record.optString("format")) ?: throw IllegalStateException("unknown format")
         val codec = TextCodecs.codecFor(current, record.optString("encoding", "default"))
-        val ops = record.optJSONArray("keys").objects().map { key ->
-            val prior = key.optStringOrNull("prior") ?: if (key.has("prior") && !key.isNull("prior")) "" else null
+        val keys = record.optJSONArray("keys").objects()
+        val ops = keys.map { key ->
+            val prior = (key.optStringOrNull("prior") ?: if (key.has("prior") && !key.isNull("prior")) "" else null)
+                ?.let { if (format === IniFormat) IniFormat.bare(it) else it }
             FileOp(if (prior != null) "set" else "delete", key.optString("section"), key.getString("key"), prior)
         }
-        val text = TextCodecs.decode(current, codec)
-        OptimizeFiles.atomicWrite(file, TextCodecs.encode(format.apply(text, ops), codec))
+        var text = format.apply(TextCodecs.decode(current, codec), ops)
+        // A section the step added goes again once the keys it held are gone, and so does a file it created.
+        keys.filter { it.optBoolean("created_section", false) }.map { it.optString("section") }.distinct().forEach { section ->
+            text = IniFormat.removeEmptySection(text, section)
+        }
+        if (!existed && format.entries(text).isEmpty() && (format !== IniFormat || IniFormat.parse(text, strict = false)!!.headers.isEmpty())) {
+            file.delete()
+            return
+        }
+        OptimizeFiles.atomicWrite(file, TextCodecs.encode(text, codec))
     }
 
     private fun revertDrirc(record: JSONObject) {
@@ -110,6 +122,11 @@ object OptimizeReverter {
         } else {
             OptimizeFiles.atomicWrite(file, text.toByteArray(Charsets.UTF_8))
         }
+    }
+
+    internal fun revertPowerCap(container: Container, record: JSONObject) {
+        container.putExtra(PowerCap.EXTRA, record.optStringOrNull("prior"))
+        container.saveData()
     }
 
     private fun revertRegistry(container: Container, record: JSONObject) {

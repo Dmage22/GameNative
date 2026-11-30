@@ -103,18 +103,30 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
         if (container != null) FEXCoreManager.deleteContainerConfig(container.getRootDir());
     }
 
-    // Resolve which libredirect shim to preload. Normally the flavor default
-    // (PRELOAD_BIONIC_SO). When the container disables libredirect, modern falls
-    // back to the W^X-only minimal shim (still required to run Wine on a strict
-    // W^X kernel) and legacy preloads nothing. Returns null to preload nothing.
+    // The full shim is preloaded only while the external-storage fast path is active.
+    // Otherwise modern preloads the minimal one and legacy preloads none.
     private String resolveLibredirectPreload(ImageFs imageFs) {
-        if ((container != null && container.isDisableLibredirect()) || isColorOs17()) {
-            if (BuildConfig.MODERN_ANDROID) {
-                return imageFs.getLibDir() + "/libredirect-bionic-wx-minimal.so";
-            }
-            return null;
+        if (fastExternalLoadingActive()) {
+            return imageFs.getLibDir() + (BuildConfig.MODERN_ANDROID ? "/libredirect-bionic-wx.so" : "/libredirect-bionic.so");
         }
-        return imageFs.getLibDir() + "/" + BuildConfig.PRELOAD_BIONIC_SO;
+        return BuildConfig.MODERN_ANDROID ? imageFs.getLibDir() + "/libredirect-bionic-wx-minimal.so" : null;
+    }
+
+    private boolean fastExternalLoadingActive() {
+        if (container == null || !container.isFasterExternalLoading() || isColorOs17()) return false;
+        String ffpGameDir = null;
+        for (String[] drive : Container.drivesIterator(container.getDrives())) {
+            if (drive[0].equals("A")) {
+                try {
+                    ffpGameDir = new File(drive[1]).getCanonicalPath();
+                } catch (IOException e) {
+                    ffpGameDir = drive[1];
+                }
+                break;
+            }
+        }
+        return ffpGameDir != null && ffpGameDir.startsWith("/storage/")
+                && !ffpGameDir.startsWith("/storage/emulated/");
     }
 
     static boolean isColorOs17() {
@@ -154,6 +166,9 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
     // False while the guest executable is a prerequisite installer that runs before the game.
     private boolean gameStart = true;
     public void setGameStart(boolean gameStart) { this.gameStart = gameStart; }
+    // Runs after each guest launch, with the guest's own wine already spawned.
+    private Runnable onGuestStarted;
+    public void setOnGuestStarted(Runnable r) { this.onGuestStarted = r; }
     @Override
     public void start() {
         synchronized (lock) {
@@ -169,6 +184,7 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
             pid = execGuestProgram();
             Log.d("BionicProgramLauncherComponent", "Process " + pid + " started");
             SteamService.setKeepAlive(true);
+            if (pid != -1 && onGuestStarted != null) onGuestStarted.run();
         }
     }
 
@@ -431,23 +447,9 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
         envVars.put("EVSHIM_SHM_NAME", "controller-shm0");
         envVars.put("SDL_LINUX_JOYSTICK_CLASSIC", "1");
 
-        if (container != null && container.isFasterExternalLoading()) {
-            String ffpGameDir = null;
-            for (String[] drive : Container.drivesIterator(container.getDrives())) {
-                if (drive[0].equals("A")) {
-                    try {
-                        ffpGameDir = new File(drive[1]).getCanonicalPath();
-                    } catch (IOException e) {
-                        ffpGameDir = drive[1];
-                    }
-                    break;
-                }
-            }
-            if (ffpGameDir != null && ffpGameDir.startsWith("/storage/")
-                    && !ffpGameDir.startsWith("/storage/emulated/")) {
-                envVars.put("FFP_ENABLE", "1");
-                envVars.put("FFP_MARKERS", "/steamapps/common/;/dosdevices/a:");
-            }
+        if (fastExternalLoadingActive()) {
+            envVars.put("FFP_ENABLE", "1");
+            envVars.put("FFP_MARKERS", "/steamapps/common/;/dosdevices/a:");
         }
 
         // Check for specific shared memory libraries
@@ -475,8 +477,13 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
         // every preset and container variable has been merged, so nothing can override the gate.
         envVars.remove("FEX_ENABLECODECACHINGWIP");
         fexConfig.remove("FEX_ENABLECODECACHINGWIP");
+        envVars.remove("FEX_CODEMAPINDIRECTBRANCHES");
+        fexConfig.remove("FEX_CODEMAPINDIRECTBRANCHES");
         if (FexCodeMaps.captureEnabled(context, contentsManager, container)) {
             (fexContainerConfig ? fexConfig : envVars).put("FEX_ENABLECODECACHINGWIP", "1");
+            if (FexCodeMaps.indirectBranchesEnabled()) {
+                (fexContainerConfig ? fexConfig : envVars).put("FEX_CODEMAPINDIRECTBRANCHES", "1");
+            }
         }
 
         // Through Config.json so the per-app files of the Steam client and launcher helpers override these options.
@@ -579,6 +586,23 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
         String gamescopeLibPath = gsDir + "/lib";
         String libPath = envVars.get("LD_LIBRARY_PATH");
         envVars.put("LD_LIBRARY_PATH", libPath.isEmpty() ? gamescopeLibPath : gamescopeLibPath + ":" + libPath);
+        boolean kopperGl = GamescopeSettings.GUEST_GL_KOPPER.equals(
+                container.getExtra(GamescopeSettings.EXTRA_GUEST_GL, GamescopeSettings.GUEST_GL_DEFAULT));
+        if (kopperGl && new File(gsDir, "lib/gl/libGL.so.1").exists()) {
+            envVars.put("LD_LIBRARY_PATH", gsDir + "/lib/gl:" + envVars.get("LD_LIBRARY_PATH"));
+            envVars.put("LIBGL_DRIVERS_PATH", gsDir + "/lib/gl/dri:" + gsDir + "/lib/dri");
+            envVars.put("MESA_LOADER_DRIVER_OVERRIDE", "zink");
+            envVars.put("MESA_GLX_FORCE_DIRECT", "1");
+        } else {
+            File legacyGl = new File(rootDir, "usr/lib/libGL.so.1");
+            if (legacyGl.exists()) {
+                File zinkGlDir = new File(gsDir, "tmp/zink-gl");
+                zinkGlDir.mkdirs();
+                FileUtils.symlink(legacyGl, new File(zinkGlDir, "libGL.so.1"));
+                FileUtils.symlink(legacyGl, new File(zinkGlDir, "libGL.so"));
+                envVars.put("LD_LIBRARY_PATH", zinkGlDir.getPath() + ":" + envVars.get("LD_LIBRARY_PATH"));
+            }
+        }
         // gamescope execvp's gamescopereaper and wlroots spawns xkbcomp.
         String path = envVars.get("PATH");
         envVars.put("PATH", path.isEmpty() ? gsDir + "/bin" : gsDir + "/bin:" + path);
@@ -594,8 +618,6 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
         envVars.put("XKB_CONFIG_ROOT", gsDir + "/share/xkeyboard-config-2");
         envVars.put("GAMESCOPE_PNP_IDS_PATH", gsDir + "/share/hwdata/pnp.ids");
         envVars.put("__EGL_VENDOR_LIBRARY_DIRS", gsDir + "/share/glvnd/egl_vendor.d");
-        envVars.put("LIBGL_DRIVERS_PATH", gsDir + "/lib/dri");
-        envVars.put("MESA_LOADER_DRIVER_OVERRIDE", "zink");
         envVars.put("WLR_XWAYLAND", gsDir + "/bin/Xwayland");
 
         // Non-Adreno (system Vulkan driver): glamor over zink stalls Xwayland, and Vulkan guests present through the shim.

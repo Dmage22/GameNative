@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -76,6 +75,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
@@ -87,6 +87,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.gamenative.R
+import app.gamenative.ui.component.focusOnNavigationKey
+import app.gamenative.ui.component.focusRing
 import app.gamenative.ui.data.AppMenuOption
 import app.gamenative.ui.enums.AppOptionMenuType
 import app.gamenative.ui.theme.MenuColorScope
@@ -151,7 +153,8 @@ fun GameOptionsPanel(
         ) + fadeOut(),
         modifier = modifier
             .fillMaxHeight()
-            .width(adaptivePanelWidth(360.dp)),
+            .width(adaptivePanelWidth(360.dp))
+            .focusOnNavigationKey(firstItemFocusRequester, enabled = isOpen),
     ) {
         MenuColorScope {
             Column(
@@ -205,8 +208,10 @@ fun GameOptionsPanel(
                             title = categoryLabels[category] ?: category.name,
                             options = categoryOptions,
                             onOptionClick = { option ->
-                                option.onClick()
-                                onDismiss()
+                                if (option.enabled) {
+                                    option.onClick()
+                                    onDismiss()
+                                }
                             },
                             firstItemFocusRequester = if (isFirstItem) firstItemFocusRequester else null,
                         )
@@ -218,6 +223,8 @@ fun GameOptionsPanel(
         }
     }
 }
+
+private const val DISABLED_ALPHA = 0.38f
 
 private enum class OptionCategory {
     QUICK_ACTIONS,
@@ -291,29 +298,18 @@ private fun OptionItem(
             .clip(PluviaTheme.shape(12.dp))
             .then(
                 if (rowFocus != null) {
-                    Modifier.themedFocusRow(rowFocus, isFocused, PluviaTheme.shape(12.dp))
+                    Modifier.themedFocusRow(rowFocus.copy(ring = null), isFocused, PluviaTheme.shape(12.dp))
                 } else {
-                    Modifier
-                        .background(
-                            if (isFocused) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                            } else {
-                                Color.Transparent
-                            },
-                        )
-                        .then(
-                            if (isFocused) {
-                                Modifier.border(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                                    PluviaTheme.shape(12.dp),
-                                )
-                            } else {
-                                Modifier
-                            },
-                        )
+                    Modifier.background(
+                        if (isFocused) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        } else {
+                            Color.Transparent
+                        },
+                    )
                 },
             )
+            .focusRing(interactionSource, PluviaTheme.shape(12.dp), width = 2.dp)
             .then(
                 if (focusRequester != null) {
                     Modifier.focusRequester(focusRequester)
@@ -327,7 +323,8 @@ private fun OptionItem(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .alpha(if (option.enabled) 1f else DISABLED_ALPHA),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -398,6 +395,7 @@ private fun getIconForOption(type: AppOptionMenuType): ImageVector {
         AppOptionMenuType.TestGraphics -> Icons.Default.Build
         AppOptionMenuType.PlayWithDiagnostics -> Icons.Default.BugReport
         AppOptionMenuType.ShareDiagnostics -> Icons.Default.Share
+        AppOptionMenuType.ExportRunMetrics -> Icons.Default.Share
         AppOptionMenuType.AiDebugRun -> Icons.Default.SmartToy
         AppOptionMenuType.ImportConfig -> Icons.Default.ArrowDownward
         AppOptionMenuType.ExportConfig -> Icons.Default.ArrowUpward
@@ -476,6 +474,7 @@ private fun groupOptions(options: List<AppMenuOption>): Map<OptionCategory, List
             AppOptionMenuType.TestGraphics,
             AppOptionMenuType.PlayWithDiagnostics,
             AppOptionMenuType.ShareDiagnostics,
+            AppOptionMenuType.ExportRunMetrics,
             AppOptionMenuType.ManageGameContent,
             AppOptionMenuType.ManageWorkshop,
             AppOptionMenuType.ManageMods,

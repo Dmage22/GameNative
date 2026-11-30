@@ -44,6 +44,7 @@ public class Container {
     public static final String DEFAULT_SCREEN_SIZE_4_3 = "1280x960";
     public static final String DEFAULT_GRAPHICS_DRIVER = DefaultVersion.DEFAULT_GRAPHICS_DRIVER;
     public static final String DEFAULT_AUDIO_DRIVER = "pulseaudio";
+    public static final String AUDIO_DRIVER_GNAUDIO = "gnaudio";
     public static final String DEFAULT_EMULATOR = "FEXCore";
     public static final String DEFAULT_DXWRAPPER = "dxvk";
     public static final String DEFAULT_DISPLAY_RENDERER = "vulkan";
@@ -87,8 +88,14 @@ public class Container {
     public static final String STEAM_TYPE_LIGHT = "light";
     public static final String STEAM_TYPE_ULTRALIGHT = "ultralight";
     public static final String STEAM_TYPE_HEADLESS = "headless";
+
+    public static final String RUNTIME_WINE = "wine";
+    public static final String RUNTIME_WEBVIEW = "webview";
+
     public static final String GLIBC = "glibc";
     public static final String BIONIC = "bionic";
+    // variant=html5 ⇔ runtime=webview, enforced in setContainerVariant + setRuntime.
+    public static final String CONTAINER_VARIANT_HTML5 = "html5";
     public static final byte MAX_DRIVE_LETTERS = 8;
     public final String id;
     private String name;
@@ -107,6 +114,7 @@ public class Container {
     private String wincomponents = DEFAULT_WINCOMPONENTS;
     private String audioDriver = DEFAULT_AUDIO_DRIVER;
     private boolean pulseaudioLowLatency = false;
+    private boolean gnaudioLowLatency = false;
     /** Exposes the Android microphone to Wine/Proton as a capture device. Opt-in, off by default. */
     private boolean micEnabled = false;
     private String drives = DEFAULT_DRIVES;
@@ -147,7 +155,6 @@ public class Container {
     private String executablePath = ""; // Executable path for container
     private boolean sdlControllerAPI;
     private boolean fasterExternalLoading;
-    private boolean disableLibredirect;
     private boolean disableEpicOverlay;
 
     // Preferred game language for Goldberg force_language.txt
@@ -202,6 +209,9 @@ public class Container {
     private String containerVariant = DEFAULT_VARIANT;
 
     private String basePrefix = "";
+
+    // pre-html5 containers have no runtime key in json
+    private String runtime = RUNTIME_WINE;
 
     public String getGraphicsDriverVersion() {
         return graphicsDriverVersion;
@@ -363,6 +373,14 @@ public class Container {
         this.pulseaudioLowLatency = pulseaudioLowLatency;
     }
 
+    public boolean getGnaudioLowLatency() {
+        return gnaudioLowLatency;
+    }
+
+    public void setGnaudioLowLatency(boolean gnaudioLowLatency) {
+        this.gnaudioLowLatency = gnaudioLowLatency;
+    }
+
     public boolean getMicEnabled() {
         return micEnabled;
     }
@@ -470,14 +488,6 @@ public class Container {
 
     public void setFasterExternalLoading(boolean fasterExternalLoading) {
         this.fasterExternalLoading = fasterExternalLoading;
-    }
-
-    public boolean isDisableLibredirect() {
-        return disableLibredirect;
-    }
-
-    public void setDisableLibredirect(boolean disableLibredirect) {
-        this.disableLibredirect = disableLibredirect;
     }
 
     public boolean isDisableEpicOverlay() {
@@ -618,6 +628,9 @@ public class Container {
 
     public void setContainerVariant(String variant) {
         this.containerVariant = variant;
+        // html5 variant <=> webview runtime; leaving html5 reverts the runtime to wine.
+        if (CONTAINER_VARIANT_HTML5.equals(variant)) runtime = RUNTIME_WEBVIEW;
+        else if (RUNTIME_WEBVIEW.equals(runtime)) runtime = RUNTIME_WINE;
     }
 
     public String getContainerVariant() {
@@ -823,6 +836,7 @@ public class Container {
             if (!dxwrapperConfig.isEmpty()) data.put("dxwrapperConfig", dxwrapperConfig);
             data.put("audioDriver", audioDriver);
             data.put("pulseaudioLowLatency", pulseaudioLowLatency);
+            data.put("gnaudioLowLatency", gnaudioLowLatency);
             data.put("micEnabled", micEnabled);
             data.put("wincomponents", wincomponents);
             data.put("drives", drives);
@@ -854,7 +868,6 @@ public class Container {
             data.put("needsUnpacking", needsUnpacking);
             data.put("sdlControllerAPI", sdlControllerAPI);
             data.put("fasterExternalLoading", fasterExternalLoading);
-            data.put("disableLibredirect", disableLibredirect);
             data.put("disableEpicOverlay", disableEpicOverlay);
             // Disable mouse input flag
             data.put("disableMouseInput", disableMouseInput);
@@ -906,6 +919,9 @@ public class Container {
             data.put("portraitMode", portraitMode);
             data.put("portraitBelowCutout", portraitBelowCutout);
 
+            // wine is the absent-key default, so wine container JSON stays as it was.
+            if (RUNTIME_WEBVIEW.equals(runtime)) data.put("runtime", runtime);
+
             if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
             return FileUtils.writeString(getConfigFile(), data.toString());
         }
@@ -923,6 +939,9 @@ public class Container {
         for (Iterator<String> it = data.keys(); it.hasNext(); ) {
             String key = it.next();
             switch (key) {
+                case "runtime" :
+                    setRuntime(data.getString(key));
+                    break;
                 case "name" :
                     setName(data.getString(key));
                     break;
@@ -1058,6 +1077,9 @@ public class Container {
                 case "pulseaudioLowLatency" :
                     setPulseaudioLowLatency(data.getBoolean(key));
                     break;
+                case "gnaudioLowLatency" :
+                    setGnaudioLowLatency(data.getBoolean(key));
+                    break;
                 case "micEnabled" :
                     setMicEnabled(data.getBoolean(key));
                     break;
@@ -1093,9 +1115,6 @@ public class Container {
                     break;
                 case "fasterExternalLoading" :
                     setFasterExternalLoading(data.getBoolean(key));
-                    break;
-                case "disableLibredirect" :
-                    setDisableLibredirect(data.getBoolean(key));
                     break;
                 case "disableEpicOverlay" :
                     setDisableEpicOverlay(data.getBoolean(key));
@@ -1321,6 +1340,29 @@ public class Container {
 
     public void setSuspendPolicy(String suspendPolicy) {
         this.suspendPolicy = normalizeSuspendPolicy(suspendPolicy);
+    }
+
+    // hand-edited JSON ("WEBVIEW", " Wine ") must still route; unknown values default to wine.
+    public static String normalizeRuntime(String runtime) {
+        String normalized = (runtime == null) ? "" : runtime.trim().toLowerCase(Locale.ROOT);
+        switch (normalized) {
+            case RUNTIME_WEBVIEW:
+                return RUNTIME_WEBVIEW;
+            case RUNTIME_WINE:
+            default:
+                return RUNTIME_WINE;
+        }
+    }
+
+    public String getRuntime() {
+        return normalizeRuntime(runtime);
+    }
+
+    public void setRuntime(String runtime) {
+        this.runtime = normalizeRuntime(runtime);
+        // webview runtime <=> html5 variant; leaving webview reverts the variant to the default.
+        if (RUNTIME_WEBVIEW.equals(this.runtime)) containerVariant = CONTAINER_VARIANT_HTML5;
+        else if (CONTAINER_VARIANT_HTML5.equals(containerVariant)) containerVariant = DEFAULT_VARIANT;
     }
 
     public boolean isPortraitMode() {
