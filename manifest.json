@@ -936,6 +936,30 @@
         "name": "Proton 11.0-2 ARM64ec (13)",
         "url": "https://downloads.gamenative.app/proton-11.0-2-arm64ec-13.wcp",
         "variant": "bionic"
+      },
+      {
+        "id": "proton-11.0-3-x86_64-1",
+        "name": "Proton 11.0-3 x86-64 (1)",
+        "url": "https://downloads.gamenative.app/proton-11.0-3-x86_64-1.wcp",
+        "variant": "bionic"
+      },
+      {
+        "id": "proton-11.0-3-arm64ec-1",
+        "name": "Proton 11.0-3 ARM64ec (1)",
+        "url": "https://downloads.gamenative.app/proton-11.0-3-arm64ec-1.wcp",
+        "variant": "bionic"
+      },
+      {
+        "id": "proton-11.0-3-x86_64-2",
+        "name": "Proton 11.0-3 x86-64 (2)",
+        "url": "https://downloads.gamenative.app/proton-11.0-3-x86_64-2.wcp",
+        "variant": "bionic"
+      },
+      {
+        "id": "proton-11.0-3-arm64ec-2",
+        "name": "Proton 11.0-3 ARM64ec (2)",
+        "url": "https://downloads.gamenative.app/proton-11.0-3-arm64ec-2.wcp",
+        "variant": "bionic"
       }
     ],
     "fexcore": [
@@ -985,6 +1009,24 @@
         "id": "2611-gn-9",
         "name": "FEX 2611-gn (9)",
         "url": "https://downloads.gamenative.app/FEXCore-2611-gn-9.wcp",
+        "variant": "bionic"
+      },
+      {
+        "id": "2611-gn-10",
+        "name": "FEX 2611-gn (10)",
+        "url": "https://downloads.gamenative.app/FEXCore-2611-gn-10.wcp",
+        "variant": "bionic"
+      },
+      {
+        "id": "2611-gn-11",
+        "name": "FEX 2611-gn (11)",
+        "url": "https://downloads.gamenative.app/FEXCore-2611-gn-11.wcp",
+        "variant": "bionic"
+      },
+      {
+        "id": "2611-gn-13",
+        "name": "FEX 2611-gn (13)",
+        "url": "https://downloads.gamenative.app/FEXCore-2611-gn-13.wcp",
         "variant": "bionic"
       }
     ],

@@ -20,6 +20,7 @@ import app.gamenative.data.GameSource
 import app.gamenative.data.SteamApp
 import app.gamenative.data.filterForCountry
 import app.gamenative.display.GamescopeSettings
+import app.gamenative.neuralscale.NeuralscaleSettings
 import app.gamenative.powercontrol.autotuning.DeviceGate
 import app.gamenative.enums.AppTheme
 import app.gamenative.ui.enums.AppFilter
@@ -308,6 +309,48 @@ object PrefManager {
             setPref(GAMESCOPE_GUEST_GL, value)
         }
 
+    private val NEURALSCALE_BACKEND = stringPreferencesKey("neuralscaleBackend")
+    var neuralscaleBackend: String
+        get() = getPref(NEURALSCALE_BACKEND, NeuralscaleSettings.BACKEND_DEFAULT)
+        set(value) {
+            setPref(NEURALSCALE_BACKEND, value)
+        }
+
+    private val NEURALSCALE_SYNC = stringPreferencesKey("neuralscaleSync")
+    var neuralscaleSync: String
+        get() = getPref(NEURALSCALE_SYNC, NeuralscaleSettings.SYNC_DEFAULT)
+        set(value) {
+            setPref(NEURALSCALE_SYNC, value)
+        }
+
+    private val NEURALSCALE_SHARPNESS = intPreferencesKey("neuralscaleSharpness")
+    var neuralscaleSharpness: Int
+        get() = getPref(NEURALSCALE_SHARPNESS, NeuralscaleSettings.SHARPNESS_DEFAULT)
+        set(value) {
+            setPref(NEURALSCALE_SHARPNESS, value)
+        }
+
+    private val NEURALSCALE_SPOOF = stringPreferencesKey("neuralscaleSpoof")
+    var neuralscaleSpoof: String
+        get() = getPref(NEURALSCALE_SPOOF, NeuralscaleSettings.SPOOF_DEFAULT)
+        set(value) {
+            setPref(NEURALSCALE_SPOOF, value)
+        }
+
+    private val NEURALSCALE_POWER = stringPreferencesKey("neuralscalePower")
+    var neuralscalePower: String
+        get() = getPref(NEURALSCALE_POWER, NeuralscaleSettings.POWER_DEFAULT)
+        set(value) {
+            setPref(NEURALSCALE_POWER, value)
+        }
+
+    private val NEURALSCALE_ULTRAPERF = booleanPreferencesKey("neuralscaleUltraPerf")
+    var neuralscaleUltraPerf: Boolean
+        get() = getPref(NEURALSCALE_ULTRAPERF, false)
+        set(value) {
+            setPref(NEURALSCALE_ULTRAPERF, value)
+        }
+
     private val DISPLAY_RENDERER_MODE = stringPreferencesKey("display_renderer_mode")
     var displayRendererMode: String
         get() {
@@ -477,7 +520,7 @@ object PrefManager {
     var quickMenuLastTab: Int
         get() = getPref(QUICK_MENU_LAST_TAB, 0)
         set(value) {
-            setPref(QUICK_MENU_LAST_TAB, value.coerceIn(0, 8))
+            setPref(QUICK_MENU_LAST_TAB, value.coerceIn(0, 9))
         }
 
     private val SHOW_FPS = booleanPreferencesKey("show_fps")
@@ -1016,6 +1059,10 @@ object PrefManager {
             setPref(REFRESH_TOKEN_ENC, bytes)
         }
 
+    // Signed-in checks run during composition, and reading the token itself is a Keystore call.
+    val hasRefreshToken: Boolean
+        get() = getPref(REFRESH_TOKEN_ENC, ByteArray(0)).isNotEmpty()
+
     // Special: Because null value.
     private val CLIENT_ID = longPreferencesKey("client_id")
     var clientId: Long?
@@ -1326,6 +1373,23 @@ object PrefManager {
                 pref[GAMENATIVE_ACCESS_TOKEN_ENC] = encryptedAccess
             }
             pref[GAMENATIVE_REFRESH_TOKEN_ENC] = encryptedRefresh
+        }
+    }
+
+    private val PENDING_CHECKOUTS_ENC = byteArrayPreferencesKey("pending_checkouts_enc")
+    val pendingCheckouts: String
+        get() {
+            val encryptedBytes = getPref(PENDING_CHECKOUTS_ENC, ByteArray(0))
+            return if (encryptedBytes.isEmpty()) "" else String(Crypto.decrypt(encryptedBytes))
+        }
+
+    suspend fun savePendingCheckouts(value: String) {
+        dataStore.edit { pref ->
+            if (value.isEmpty()) {
+                pref.remove(PENDING_CHECKOUTS_ENC)
+            } else {
+                pref[PENDING_CHECKOUTS_ENC] = Crypto.encrypt(value.toByteArray())
+            }
         }
     }
 
@@ -2023,6 +2087,20 @@ object PrefManager {
     var fexCodeMapIndirectAccepted: Boolean
         get() = getPref(FEX_CODE_MAP_INDIRECT_ACCEPTED, false)
         set(value) { setPref(FEX_CODE_MAP_INDIRECT_ACCEPTED, value) }
+
+    // The extension record kinds the code map server answered an upload with, as a mask (bit kind - 1):
+    // FEX writes those kinds the app also reads (FexCodeMaps). 0 until a server lists any.
+    private val FEX_CODE_MAP_EXTENSIONS = intPreferencesKey("fex_code_map_extensions")
+    var fexCodeMapExtensions: Int
+        get() = getPref(FEX_CODE_MAP_EXTENSIONS, 0)
+        set(value) { setPref(FEX_CODE_MAP_EXTENSIONS, value) }
+
+    // Extra FEX code map options from the code map server's last upload reply, as a JSON object of
+    // FEX environment variable name -> value (FexCodeMaps filters them). Empty until a server sends any.
+    private val FEX_CODE_MAP_CAPTURE_OPTIONS = stringPreferencesKey("fex_code_map_capture_options")
+    var fexCodeMapCaptureOptions: String
+        get() = getPref(FEX_CODE_MAP_CAPTURE_OPTIONS, "")
+        set(value) { setPref(FEX_CODE_MAP_CAPTURE_OPTIONS, value) }
 
     // FEX code caches: compile the recorded maps into caches on the device and load them (FexCodeCaches).
     // Needs the maps, so it is off whenever the upload is.

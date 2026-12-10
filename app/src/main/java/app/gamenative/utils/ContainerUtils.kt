@@ -8,6 +8,7 @@ import app.gamenative.MainActivity
 import app.gamenative.PrefManager
 import app.gamenative.data.GameSource
 import app.gamenative.display.GamescopeSettings
+import app.gamenative.neuralscale.NeuralscaleSettings
 import app.gamenative.enums.Marker
 import app.gamenative.html5.Html5OptInService
 import app.gamenative.html5.savesync.Html5SaveSyncService
@@ -72,7 +73,7 @@ object ContainerUtils {
         // Override default driver and DXVK version based on Turnip capability
         if (GPUInformation.isTurnipCapable(context)) {
             DefaultVersion.VARIANT = Container.BIONIC
-            DefaultVersion.WINE_VERSION = "proton-11.0-2-arm64ec-13"
+            DefaultVersion.WINE_VERSION = "proton-11.0-3-arm64ec-2"
             DefaultVersion.DEFAULT_GRAPHICS_DRIVER = "Wrapper"
             DefaultVersion.DXVK = if (GPUInformation.isAdreno6xx(context)) "1.11.1-sarek" else "2.4.1-gplasync"
             DefaultVersion.VKD3D = "2.14.1"
@@ -84,7 +85,7 @@ object ContainerUtils {
             DefaultVersion.ASYNC_CACHE = "1"
         } else if (GPUInformation.isAdrenoA12(context)) {
             DefaultVersion.VARIANT = Container.BIONIC
-            DefaultVersion.WINE_VERSION = "proton-11.0-2-arm64ec-13"
+            DefaultVersion.WINE_VERSION = "proton-11.0-3-arm64ec-2"
             DefaultVersion.DEFAULT_GRAPHICS_DRIVER = "Wrapper"
             DefaultVersion.DXVK = "2.4.1-gplasync"
             DefaultVersion.VKD3D = "2.14.1"
@@ -93,7 +94,7 @@ object ContainerUtils {
             DefaultVersion.ASYNC_CACHE = "1"
         } else if (GPUInformation.isAdreno85x(context)) {
             DefaultVersion.VARIANT = Container.BIONIC
-            DefaultVersion.WINE_VERSION = "proton-11.0-2-arm64ec-13"
+            DefaultVersion.WINE_VERSION = "proton-11.0-3-arm64ec-2"
             DefaultVersion.DEFAULT_GRAPHICS_DRIVER = "Wrapper"
             DefaultVersion.DXVK = "2.4.1-gplasync"
             DefaultVersion.VKD3D = "2.14.1"
@@ -102,7 +103,7 @@ object ContainerUtils {
             DefaultVersion.ASYNC_CACHE = "1"
         } else if (GPUInformation.isAdreno8EliteGen5(context)) {
             DefaultVersion.VARIANT = Container.BIONIC
-            DefaultVersion.WINE_VERSION = "proton-11.0-2-arm64ec-13"
+            DefaultVersion.WINE_VERSION = "proton-11.0-3-arm64ec-2"
             DefaultVersion.DEFAULT_GRAPHICS_DRIVER = "Wrapper"
             DefaultVersion.DXVK = "2.4.1-gplasync"
             DefaultVersion.VKD3D = "2.14.1"
@@ -111,7 +112,7 @@ object ContainerUtils {
             DefaultVersion.ASYNC_CACHE = "1"
         } else if (GPUInformation.isAdreno8Elite(context)) {
             DefaultVersion.VARIANT = Container.BIONIC
-            DefaultVersion.WINE_VERSION = "proton-11.0-2-arm64ec-13"
+            DefaultVersion.WINE_VERSION = "proton-11.0-3-arm64ec-2"
             DefaultVersion.DEFAULT_GRAPHICS_DRIVER = "Wrapper"
             DefaultVersion.DXVK = "2.4.1-gplasync"
             DefaultVersion.VKD3D = "2.14.1"
@@ -120,7 +121,7 @@ object ContainerUtils {
             DefaultVersion.ASYNC_CACHE = "1"
         } else {
             DefaultVersion.VARIANT = Container.BIONIC
-            DefaultVersion.WINE_VERSION = "proton-11.0-2-arm64ec-13"
+            DefaultVersion.WINE_VERSION = "proton-11.0-3-arm64ec-2"
             DefaultVersion.DEFAULT_GRAPHICS_DRIVER =
                 if (GPUInformation.isAdrenoGPU(context)) "Wrapper" else "Wrapper-gamenative"
             DefaultVersion.DXVK = "async-1.10.3"
@@ -210,6 +211,12 @@ object ContainerUtils {
             hdrEnabled = PrefManager.hdrEnabled,
             gamescopeOutputResolution = PrefManager.gamescopeOutputResolution,
             gamescopeGuestGl = PrefManager.gamescopeGuestGl,
+            neuralscaleBackend = PrefManager.neuralscaleBackend,
+            neuralscaleSync = PrefManager.neuralscaleSync,
+            neuralscaleSharpness = PrefManager.neuralscaleSharpness,
+            neuralscaleSpoof = PrefManager.neuralscaleSpoof,
+            neuralscalePower = PrefManager.neuralscalePower,
+            neuralscaleUltraPerf = PrefManager.neuralscaleUltraPerf,
             useSteamInput = PrefManager.useSteamInput,
             enableXInput = PrefManager.xinputEnabled,
 			enableDInput = PrefManager.dinputEnabled,
@@ -272,6 +279,12 @@ object ContainerUtils {
         PrefManager.hdrEnabled = containerData.hdrEnabled
         PrefManager.gamescopeOutputResolution = containerData.gamescopeOutputResolution
         PrefManager.gamescopeGuestGl = containerData.gamescopeGuestGl
+        PrefManager.neuralscaleBackend = containerData.neuralscaleBackend
+        PrefManager.neuralscaleSync = containerData.neuralscaleSync
+        PrefManager.neuralscaleSharpness = containerData.neuralscaleSharpness
+        PrefManager.neuralscaleSpoof = containerData.neuralscaleSpoof
+        PrefManager.neuralscalePower = containerData.neuralscalePower
+        PrefManager.neuralscaleUltraPerf = containerData.neuralscaleUltraPerf
         PrefManager.disableMouseInput = containerData.disableMouseInput
         PrefManager.externalDisplayInputMode = containerData.externalDisplayMode
         PrefManager.externalDisplaySwap = containerData.externalDisplaySwap
@@ -384,8 +397,10 @@ object ContainerUtils {
             execArgs = container.execArgs,
             executablePath = container.executablePath,
             showFPS = false,
-            launchRealSteam = container.isLaunchRealSteam,
-            launchBionicSteam = container.isLaunchBionicSteam,
+            launchRealSteam = container.isLaunchRealSteamSetting,
+            launchBionicSteam = container.isLaunchBionicSteamSetting,
+            enableAnticheat = container.isEnableAnticheat,
+            anticheatUserSet = container.isAnticheatUserSet,
             allowSteamUpdates = container.isAllowSteamUpdates,
             steamType = container.getSteamType(),
             cpuList = container.cpuList,
@@ -441,6 +456,31 @@ object ContainerUtils {
                 GamescopeSettings.EXTRA_GUEST_GL,
                 GamescopeSettings.GUEST_GL_DEFAULT,
             ),
+            neuralscaleBackend = container.getExtra(
+                NeuralscaleSettings.EXTRA_BACKEND,
+                NeuralscaleSettings.BACKEND_DEFAULT,
+            ),
+            neuralscaleSync = container.getExtra(
+                NeuralscaleSettings.EXTRA_SYNC,
+                NeuralscaleSettings.SYNC_DEFAULT,
+            ),
+            neuralscaleSharpness = container.getExtra(
+                NeuralscaleSettings.EXTRA_SHARPNESS,
+                NeuralscaleSettings.SHARPNESS_DEFAULT.toString(),
+            ).toIntOrNull() ?: NeuralscaleSettings.SHARPNESS_DEFAULT,
+            neuralscaleSpoof = container.getExtra(
+                NeuralscaleSettings.EXTRA_SPOOF,
+                NeuralscaleSettings.SPOOF_DEFAULT,
+            ),
+            neuralscalePower = container.getExtra(
+                NeuralscaleSettings.EXTRA_POWER,
+                NeuralscaleSettings.POWER_DEFAULT,
+            ),
+            neuralscaleUltraPerf = container.getExtra(
+                NeuralscaleSettings.EXTRA_ULTRAPERF,
+                "0",
+            ) == "1",
+            neuralscaleGameApis = NeuralscaleSettings.gameApisCsv(container),
             videoMemorySize = videoMemorySize,
             mouseWarpOverride = mouseWarpOverride,
             sharpnessEffect = container.getExtra("sharpnessEffect", "None"),
@@ -711,6 +751,11 @@ object ContainerUtils {
                 "wincomponents" -> value?.let { updatedData.copy(wincomponents = it as? String ?: updatedData.wincomponents) } ?: updatedData
                 "videoMemorySize" -> value?.let { updatedData.copy(videoMemorySize = it as? String ?: updatedData.videoMemorySize) } ?: updatedData
                 "launchBionicSteam" -> value?.let { updatedData.copy(launchBionicSteam = it as? Boolean ?: updatedData.launchBionicSteam) } ?: updatedData
+                // a known config only offers the x86-64 switch; the user's own choice stays
+                "enableAnticheat" -> (value as? Boolean)
+                    ?.takeUnless { updatedData.anticheatUserSet }
+                    ?.let { updatedData.copy(enableAnticheat = it) }
+                    ?: updatedData
                 "launchRealSteam" -> value?.let { updatedData.copy(launchRealSteam = it as? Boolean ?: updatedData.launchRealSteam) } ?: updatedData
                 "steamType" -> value?.let { updatedData.copy(steamType = (it as? String)?.takeIf { s -> s.isNotBlank() } ?: updatedData.steamType) } ?: updatedData
                 "displayServer" -> value?.let { updatedData.copy(displayServer = it as? String ?: updatedData.displayServer) } ?: updatedData
@@ -768,8 +813,9 @@ object ContainerUtils {
         val previousSteamOfflineMode: Boolean = container.isSteamOfflineMode()
 
         val previousUnpackFiles: Boolean = container.isUnpackFiles
-        val previousLaunchBionicSteam: Boolean = container.isLaunchBionicSteam
-        val previousLaunchRealSteam: Boolean = container.isLaunchRealSteam
+        val previousLaunchBionicSteam: Boolean = container.isLaunchBionicSteamSetting
+        val previousLaunchRealSteam: Boolean = container.isLaunchRealSteamSetting
+        val previousAnticheat: Boolean = container.isAnticheatEnabled
         val userRegFile = File(container.rootDir, ".wine/user.reg")
         WineRegistryEditor(userRegFile).use { registryEditor ->
             registryEditor.setStringValue("Software\\Wine\\Direct3D", "renderer", containerData.renderer)
@@ -816,8 +862,11 @@ object ContainerUtils {
         container.isShowFPS = false
         container.isLaunchRealSteam = containerData.launchRealSteam
         container.isLaunchBionicSteam = containerData.launchBionicSteam
+        container.isEnableAnticheat = containerData.enableAnticheat
+        container.isAnticheatUserSet = containerData.anticheatUserSet
         if (previousLaunchBionicSteam != containerData.launchBionicSteam ||
-            previousLaunchRealSteam != containerData.launchRealSteam) {
+            previousLaunchRealSteam != containerData.launchRealSteam ||
+            previousAnticheat != container.isAnticheatEnabled) {
             container.setNeedsUnpacking(true)
         }
         container.isAllowSteamUpdates = containerData.allowSteamUpdates
@@ -864,6 +913,12 @@ object ContainerUtils {
         container.putExtra("sharpnessEffect", containerData.sharpnessEffect)
         container.putExtra(GamescopeSettings.EXTRA_OUTPUT_RESOLUTION, containerData.gamescopeOutputResolution)
         container.putExtra(GamescopeSettings.EXTRA_GUEST_GL, containerData.gamescopeGuestGl)
+        container.putExtra(NeuralscaleSettings.EXTRA_BACKEND, containerData.neuralscaleBackend)
+        container.putExtra(NeuralscaleSettings.EXTRA_SYNC, containerData.neuralscaleSync)
+        container.putExtra(NeuralscaleSettings.EXTRA_SHARPNESS, containerData.neuralscaleSharpness.toString())
+        container.putExtra(NeuralscaleSettings.EXTRA_SPOOF, containerData.neuralscaleSpoof)
+        container.putExtra(NeuralscaleSettings.EXTRA_POWER, containerData.neuralscalePower)
+        container.putExtra(NeuralscaleSettings.EXTRA_ULTRAPERF, if (containerData.neuralscaleUltraPerf) "1" else "0")
         container.putExtra("sharpnessLevel", containerData.sharpnessLevel.toString())
         container.putExtra("sharpnessDenoise", containerData.sharpnessDenoise.toString())
         container.putExtra("vibrationIntensity", containerData.vibrationIntensity.coerceIn(0, 100).toString())
@@ -1294,6 +1349,12 @@ object ContainerUtils {
                 hdrEnabled = PrefManager.hdrEnabled,
                 gamescopeOutputResolution = PrefManager.gamescopeOutputResolution,
                 gamescopeGuestGl = PrefManager.gamescopeGuestGl,
+                neuralscaleBackend = PrefManager.neuralscaleBackend,
+                neuralscaleSync = PrefManager.neuralscaleSync,
+                neuralscaleSharpness = PrefManager.neuralscaleSharpness,
+                neuralscaleSpoof = PrefManager.neuralscaleSpoof,
+                neuralscalePower = PrefManager.neuralscalePower,
+                neuralscaleUltraPerf = PrefManager.neuralscaleUltraPerf,
                 videoMemorySize = PrefManager.videoMemorySize,
                 mouseWarpOverride = PrefManager.mouseWarpOverride,
                 enableXInput = PrefManager.xinputEnabled,
