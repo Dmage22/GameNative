@@ -406,6 +406,8 @@ fun SettingsGroupInterface(
             },
         )
 
+        app.gamenative.joycon2.JoyCon2SettingsItems()
+
         var warnBeforeExit by rememberSaveable { mutableStateOf(PrefManager.warnBeforeExit) }
         SettingsSwitch(
             colors = settingsTileColorsAlt(),

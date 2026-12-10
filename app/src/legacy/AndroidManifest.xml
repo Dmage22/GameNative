@@ -14,4 +14,8 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         tools:remove="android:maxSdkVersion"/>
 
+    <!-- Joy-Con 2 (app.gamenative.joycon2): a build targeting Android 11 or lower only receives Bluetooth
+         scan results with a location permission. The modern flavor declares neverForLocation instead. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 </manifest>

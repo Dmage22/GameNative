@@ -185,6 +185,14 @@ android {
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("pluvia")
         }
+        // Personal builds: signed with the fork's fixed debug key, and their own app ID (app.gamenative.dm) so
+        // they install beside the official app. The ID must never change: game downloads are tied to it.
+        create("dm") {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".dm"
+        }
         create("release-gold") {
             isMinifyEnabled = true
             isShrinkResources = true

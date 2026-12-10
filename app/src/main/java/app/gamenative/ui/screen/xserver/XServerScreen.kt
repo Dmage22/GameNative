@@ -723,6 +723,7 @@ fun XServerScreen(
             ui.physicalControllerHandler = null
             sc.mapper?.stop()
             sc.mapper = null
+            app.gamenative.joycon2.JoyCon2Session.stop()
             ui.exitWatchJob?.cancel()
             ui.exitWatchJob = null
             keyboardEscMenuHandler.cancel()
@@ -2995,6 +2996,9 @@ fun XServerScreen(
                         runCatching { sc.mapper?.stop() }
                         sc.mapper = null
                     }
+
+                    // Joy-Con 2 / Switch 2 Pro Controller over BLE. Opt-in (Settings); a no-op otherwise.
+                    runCatching { app.gamenative.joycon2.JoyCon2Session.start(context, xServerView.getxServer()) }
 
                     // Store profile for auto-show logic
                     loadedProfile = targetProfile

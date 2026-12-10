@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Joy-Con 2 support (app.gamenative.joycon2). Kept in its own file so GameNative updates never touch it. -->
+<resources>
+    <string name="joycon2_title" translatable="false">Joy-Con 2 / Switch 2 Pro Controller</string>
+    <string name="joycon2_subtitle" translatable="false">When a game starts, hold SYNC on each Joy-Con 2 until its light stays on. Off unless you own them.</string>
+    <string name="joycon2_subtitle_location" translatable="false">When a game starts, hold SYNC on each Joy-Con 2 until its light stays on. This build needs the Location permission, and Location turned on, to find them.</string>
+    <string name="joycon2_permission_denied" translatable="false">Joy-Con 2 support needs the Nearby devices permission (and Location on this build).</string>
+    <string name="joycon2_location_off" translatable="false">Turn on Location so Android lets GameNative find the Joy-Con 2.</string>
+    <string name="joycon2_connected" translatable="false">%1$s connected</string>
+    <string name="joycon2_disconnected" translatable="false">%1$s disconnected. Hold SYNC to reconnect.</string>
+    <string name="joycon2_name_left" translatable="false">Joy-Con 2 (L)</string>
+    <string name="joycon2_name_right" translatable="false">Joy-Con 2 (R)</string>
+    <string name="joycon2_name_pro" translatable="false">Switch 2 Pro Controller</string>
+    <string name="joycon2_share_log_title" translatable="false">Share Joy-Con 2 log</string>
+    <string name="joycon2_share_log_subtitle" translatable="false">Send what happened in the last game session, for troubleshooting.</string>
+    <string name="joycon2_share_log_empty" translatable="false">No Joy-Con 2 log yet. Start a game first.</string>
+</resources>

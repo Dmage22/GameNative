@@ -34,6 +34,10 @@ android {
         create("release-gold") {
             initWith(getByName("release"))
         }
+        // Matches the app's dm build type (personal builds).
+        create("dm") {
+            initWith(getByName("release"))
+        }
     }
 
     compileOptions {
